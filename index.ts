@@ -46,9 +46,10 @@ another.
 This does not alter `input` or `output` unless they have a property getter with
 side-effects (which is not a good idea anyway).
 
-`diff` is called on each pair of comparable non-primitive nodes in the
-`input`/`output` object trees, producing nested patches. Return `undefined`
-to fall back to default behaviour.
+`diff` is called on the root `(input, output)` pair and on each pair of
+values compared recursively (under shared object keys or in arrays, primitives
+included), producing nested patches. Return `undefined` to fall back to
+default behaviour.
 
 Returns list of operations to perform on `input` to produce `output`.
 */
@@ -64,7 +65,7 @@ Pointer `path`; if such a pointer cannot be resolved, returns undefined.
 */
 function createTest(input: any, path: string): TestOperation | undefined {
   const endpoint = Pointer.fromJSON(path).evaluate(input)
-  if (endpoint !== undefined) {
+  if (endpoint.value !== undefined) {
     return {op: 'test', path, value: endpoint.value}
   }
 }

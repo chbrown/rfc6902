@@ -112,15 +112,14 @@ test('simple patch with copy', t => {
 
   // > should generate the following test
   const expected: TestOperation[] = [
-    {op: 'test', path: '/alternateItemCodes/0', value: undefined},
     {op: 'test', path: '/itemCodes/1', value: '456'},
   ]
 
   const actual = createTests(obj, patch)
-  t.deepEqual(actual, expected, `patch "${JSON.stringify(patch)}" should generate no tests`)
+  t.deepEqual(actual, expected, `patch "${JSON.stringify(patch)}" should generate the expected test`)
 
   const actualApply = applyPatch(obj, actual)
-  t.deepEqual(actualApply, [null, null], `tests "${JSON.stringify(actual)}" should apply without errors`)
+  t.deepEqual(actualApply, [null], `tests "${JSON.stringify(actual)}" should apply without errors`)
 })
 
 test('simple patch with replace', t => {
@@ -138,4 +137,25 @@ test('simple patch with replace', t => {
 
   const actualApply = applyPatch(obj, actual)
   t.deepEqual(actualApply, [null], `tests "${JSON.stringify(actual)}" should apply without errors`)
+})
+
+test('skips tests for missing paths while preserving falsy values', t => {
+  const obj = {a: 1, n: null, f: false, z: 0, s: ''}
+  const actual = createTests(obj, [
+    {op: 'move', from: '/a', path: '/b'},
+    {op: 'copy', from: '/n', path: '/c'},
+    {op: 'replace', path: '/missing', value: 2},
+    {op: 'replace', path: '/f', value: true},
+    {op: 'replace', path: '/z', value: 1},
+    {op: 'remove', path: '/s'},
+  ])
+  const expected: TestOperation[] = [
+    {op: 'test', path: '/a', value: 1},
+    {op: 'test', path: '/n', value: null},
+    {op: 'test', path: '/f', value: false},
+    {op: 'test', path: '/z', value: 0},
+    {op: 'test', path: '/s', value: ''},
+  ]
+  t.deepEqual(actual, expected)
+  t.deepEqual(applyPatch(obj, JSON.parse(JSON.stringify(actual))), [null, null, null, null, null])
 })
