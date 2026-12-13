@@ -131,6 +131,61 @@ see [JSON Patch (RFC6902)](#json-patch-rfc6902) below.
 
 Notable releases:
 
+### `6.0.0` (2026-12-13)
+
+* `diffArrays` is now much faster, and uses much less memory.
+  Large arrays that previously took seconds or OOM'd now finish in milliseconds.
+  Still quadratic in the worst case, but with a much smaller constant.
+  Thanks to @supermeng (#88), @joshkel (#103), and @vicocotea (#117).
+* `Date`, `Map`, and `Set` are now compared by their contents
+  (previously any two compared equal, as long as they were the same type).
+* Prototype-pollution hardening (first introduced in `5.4.0`/`5.5.0`, see below):
+  `clone` skips `__proto__`, pointer traversal rejects `__proto__` and resolves only _own_ members of plain containers,
+  and array indices are strictly validated per RFC 6901.
+
+<details>
+  <summary>Benchmarks and detailed changes</summary>
+
+`diffArrays` was rewritten iteratively with compact backpointers, common prefix/suffix trimming,
+and a fast equality check (`isEqual`) instead of building sub-diffs for every pair of elements.
+Time per `createPatch` call:
+
+| Case | N | 5.5.0 | 6.0.0 |
+|---|---:|---:|---:|
+| identical, or differing only at start/end | 2,000 | ~2ms (append: OOM) | ~2ms |
+| one element replaced in the middle | 2,000 | ~10s, ~3 GB | ~0.5ms |
+| 10% of elements edited | 1,000 | ~10s, ~3 GB | ~50ms |
+| | 2,000 | OOM | ~200ms |
+| | 5,000 | OOM | ~2s, ~100 MB |
+| completely different | 2,000 | OOM | ~200ms |
+| 10% of numbers edited | 1,000 | ~5s | ~10ms |
+| | 2,000 | OOM | ~50ms |
+
+Detailed breaking / behavioral changes:
+
+* **Array tie-breaking:** trimming both common prefix and suffix means equally cheap patches can pick a different alignment
+  (e.g., `[A, A] → [A]` now removes `/1` instead of `/0`; ~0.3% of random array pairs in testing).
+  Patches are never longer and always produce the same result.
+* **Non-plain objects:** only objects whose `Object.prototype.toString` is `[object Object]` (plain objects and class instances)
+  are diffed field by field. `Date`s match by `getTime()`, `Map`s by key identity + value equality,
+  `Set`s by unordered pairwise equality; other built-ins (`RegExp`, typed arrays, `Error`, etc.) match only by reference and otherwise emit `replace`.
+  The `test` operation uses these same rules (and formats valid `Date`s with `toISOString()` in `TestError` messages),
+  `applyPatch` now clones `Map` and `Set` values properly (previously they became `{}`),
+  and `implicitArrayCreation` returns `MissingError` if the parent is a `Map`/`Date`/etc. instead of setting a stray property.
+* **Custom `diff` call order:** `createPatch(input, output, diff)` still uses your `diff` to align array elements,
+  but matches leading/trailing equal elements up front and visits remaining pairs in a different order (only matters if `diff` has side effects).
+* **`move` evaluates `path` after removing `from` (#118):**
+  per RFC 6902 §4.4, `move` now removes the source before resolving the target, fixing moves through shifted array indices (with rollback on failure).
+  Moving an array item to the old end index of its own array (e.g., `/a/0` → `/a/2` on a 2-element array) now returns `MissingError` instead of appending.
+  Thanks to @tonycoder-hub.
+* **`createTests` skips missing paths:**
+  previously, ops targeting a non-existent path emitted `{op: 'test', path, value: undefined}` (invalid once JSON-serialized); those paths are now skipped.
+* **Deep-import internal changes:** `objectType` was removed from `util` (use `Array.isArray` / `isPlainObject`),
+  `diffArrays` was rewritten, and `diff` now exports `isEqual`.
+* **Runtime requirement:** requires `Uint8Array` and `Uint32Array` (any ES2015 environment).
+
+</details>
+
 ### `5.5.0` (2026-11-18)
 
 * JSON pointer traversal no longer short-circuits; now we resolve only a document's _own_ members,
