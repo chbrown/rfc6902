@@ -234,11 +234,18 @@ export function move(object: any, operation: MoveOperation, options?: Options): 
       from_pointer.tokens.every((token, index) => token === pointer.tokens[index])) {
     return new MissingError(operation.path)
   }
-  const endpoint = pointer.evaluate(object)
-  if (!isAddable(endpoint)) {
+  // the root has no parent to remove it from
+  if (from_endpoint.parent === null) {
     return new MissingError(operation.path)
   }
+  // RFC 6902 §4.4: a remove at "from" followed by an add at "path", so "path"
+  // is evaluated after the removal, which can shift array indices along it
   _remove(from_endpoint.parent, from_endpoint.key)
+  const endpoint = pointer.evaluate(object)
+  if (!isAddable(endpoint)) {
+    _add(from_endpoint.parent, from_endpoint.key, from_endpoint.value)
+    return new MissingError(operation.path)
+  }
   _add(endpoint.parent, endpoint.key, from_endpoint.value)
   return null
 }
