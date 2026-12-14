@@ -5,17 +5,18 @@
 })(this, (function (exports) { 'use strict';
 
     const hasOwnProperty = Object.prototype.hasOwnProperty;
-    function objectType(object) {
-        if (object === undefined) {
-            return 'undefined';
-        }
-        if (object === null) {
-            return 'null';
-        }
-        if (Array.isArray(object)) {
-            return 'array';
-        }
-        return typeof object;
+    /**
+    Check whether `value` is an object whose contents are its own properties,
+    so that it can be compared field by field.
+
+    This is true for object literals, `JSON.parse` output, `Object.create(null)`,
+    and instances of ordinary classes, but false for arrays and for built-ins whose
+    state lives in internal slots (`Date`, `Map`, `Set`, `RegExp`, typed arrays,
+    boxed primitives, etc.). Unlike `instanceof` or prototype checks, it works for
+    objects from other realms (iframes, `vm` contexts).
+    */
+    function isPlainObject(value) {
+        return Object.prototype.toString.call(value) === '[object Object]';
     }
     function isNonPrimitive(value) {
         // loose-equality checking for null is faster than strict checking for each of null/undefined/true/false
@@ -25,7 +26,7 @@
     /**
     Recursively copy a value.
 
-    @param source - should be a JavaScript primitive, Array, Date, or (plain old) Object.
+    @param source - should be a JavaScript primitive, Array, Date, Map, Set, or (plain old) Object.
     @returns copy of source where every Array and Object have been recursively
              reconstructed from their constituent elements
     */
@@ -49,6 +50,22 @@
         if (source.constructor == Date) {
             const dateTarget = new Date(+source);
             return dateTarget;
+        }
+        // Map (keys are not cloned, since they're compared by identity)
+        if (source.constructor == Map) {
+            const mapTarget = new Map();
+            for (const [key, value] of source) {
+                mapTarget.set(key, clone(value));
+            }
+            return mapTarget;
+        }
+        // Set
+        if (source.constructor == Set) {
+            const setTarget = new Set();
+            for (const value of source) {
+                setTarget.add(clone(value));
+            }
+            return setTarget;
         }
         // Object
         const objectTarget = {};
@@ -252,13 +269,6 @@
     function isArrayRemove(array_operation) {
         return array_operation.op === 'remove';
     }
-    function appendArrayOperation(base, operation) {
-        return {
-            // the new operation must be pushed on the end
-            operations: base.operations.concat(operation),
-            cost: base.cost + 1,
-        };
-    }
     /**
     Calculate the shortest sequence of operations to get from `input` to `output`,
     using a dynamic programming implementation of the Levenshtein distance algorithm.
@@ -285,111 +295,148 @@
     If the `output` (target) is empty, everything will be in the left column,
     resulting in an array of 'remove' operations.
 
+    The common prefix and suffix of `input` and `output` are skipped before filling
+    in the cost matrix. Keeping equal elements is always optimal, so this doesn't
+    change the cost, only (potentially) which of several equally cheap sequences of
+    operations is returned; e.g., [A, A] -> [A] removes the second A, not the first.
+
     @returns A list of add/remove/replace operations.
     */
     function diffArrays(input, output, ptr, diff = diffAny) {
-        // set up cost matrix (very simple initialization: just a map)
-        const max_length = Math.max(input.length, output.length);
-        const memo = new Map([[0, { operations: [], cost: 0 }]]);
-        /**
-        Calculate the cheapest sequence of operations required to get from
-        input.slice(0, i) to output.slice(0, j).
-        There may be other valid sequences with the same cost, but none cheaper.
-      
-        @param i The row in the layout above
-        @param j The column in the layout above
-        @returns An object containing a list of operations, along with the total cost
-                 of applying them (+1 for each add/remove/replace operation)
-        */
-        function dist(i, j) {
-            // memoized
-            const memo_key = i * (max_length + 1) + j;
-            let memoized = memo.get(memo_key);
-            if (memoized === undefined) {
-                // TODO: this !diff(...).length usage could/should be lazy
-                if (i > 0 && j > 0 && !diff(input[i - 1], output[j - 1], ptr.add(String(i - 1))).length) {
-                    // equal (no operations => no cost)
-                    memoized = dist(i - 1, j - 1);
-                }
-                else {
-                    const alternatives = [];
-                    if (i > 0) {
-                        // NOT topmost row
-                        const remove_base = dist(i - 1, j);
-                        const remove_operation = {
-                            op: 'remove',
-                            index: i - 1,
-                        };
-                        alternatives.push(appendArrayOperation(remove_base, remove_operation));
-                    }
-                    if (j > 0) {
-                        // NOT leftmost column
-                        const add_base = dist(i, j - 1);
-                        const add_operation = {
-                            op: 'add',
-                            index: i - 1,
-                            value: output[j - 1],
-                        };
-                        alternatives.push(appendArrayOperation(add_base, add_operation));
-                    }
-                    if (i > 0 && j > 0) {
-                        // TABLE MIDDLE
-                        // supposing we replaced it, compute the rest of the costs:
-                        const replace_base = dist(i - 1, j - 1);
-                        // okay, the general plan is to replace it, but we can be smarter,
-                        // recursing into the structure and replacing only part of it if
-                        // possible, but to do so we'll need the original value
-                        const replace_operation = {
-                            op: 'replace',
-                            index: i - 1,
-                            original: input[i - 1],
-                            value: output[j - 1],
-                        };
-                        alternatives.push(appendArrayOperation(replace_base, replace_operation));
-                    }
-                    // the only other case, i === 0 && j === 0, has already been memoized
-                    // the meat of the algorithm:
-                    // sort by cost to find the lowest one (might be several ties for lowest)
-                    // [4, 6, 7, 1, 2].sort((a, b) => a - b) -> [ 1, 2, 4, 6, 7 ]
-                    const best = alternatives.sort((a, b) => a.cost - b.cost)[0];
-                    memoized = best;
-                }
-                memo.set(memo_key, memoized);
-            }
-            return memoized;
-        }
         // handle weird objects masquerading as Arrays that don't have proper length
         // properties by using 0 for everything but positive numbers
         const input_length = (isNaN(input.length) || input.length <= 0) ? 0 : input.length;
         const output_length = (isNaN(output.length) || output.length <= 0) ? 0 : output.length;
-        const array_operations = dist(input_length, output_length).operations;
-        const [padded_operations] = array_operations.reduce(([operations, padding], array_operation) => {
+        // we only need to know whether two elements are equal, so for the default
+        // diff, use the equivalent but much cheaper isEqual (a custom diff might
+        // consider elements equal that isEqual wouldn't, so it has to be called)
+        const equal = diff === diffAny ?
+            (input_index, output_index) => isEqual(input[input_index], output[output_index]) :
+            (input_index, output_index) => !diff(input[input_index], output[output_index], ptr.add(String(input_index))).length;
+        // skip the common prefix and suffix
+        let start = 0;
+        while (start < input_length && start < output_length && equal(start, start)) {
+            start++;
+        }
+        let input_end = input_length;
+        let output_end = output_length;
+        while (input_end > start && output_end > start && equal(input_end - 1, output_end - 1)) {
+            input_end--;
+            output_end--;
+        }
+        // the cost matrix (see layout above) only covers input.slice(start, input_end)
+        // and output.slice(start, output_end)
+        const rows = input_end - start;
+        const columns = output_end - start;
+        // position (i, j) in the cost matrix is stored at index i * width + j
+        const width = columns + 1;
+        // moves[i * width + j] is the last move on the cheapest path to (i, j),
+        // i.e., the cheapest way to get from input.slice(start, start + i) to
+        // output.slice(start, start + j)
+        // (there may be other ways that are just as cheap)
+        const moves = new Uint8Array((rows + 1) * width);
+        // the total cost of that path (+1 for each add/remove/replace) for each
+        // position in the current row; we only need the previous row to compute it
+        let previous_costs = new Uint32Array(width);
+        let current_costs = new Uint32Array(width);
+        // topmost row: add everything
+        for (let j = 1; j <= columns; j++) {
+            previous_costs[j] = j;
+            moves[j] = 2 /* Move.Add */;
+        }
+        for (let i = 1; i <= rows; i++) {
+            // leftmost column: remove everything
+            current_costs[0] = i;
+            moves[i * width] = 1 /* Move.Remove */;
+            for (let j = 1; j <= columns; j++) {
+                if (equal(start + i - 1, start + j - 1)) {
+                    // equal (no operations => no cost)
+                    current_costs[j] = previous_costs[j - 1];
+                    moves[i * width + j] = 0 /* Move.Keep */;
+                }
+                else {
+                    // the meat of the algorithm: take the cheapest alternative, where ties
+                    // go to (in order of preference) remove, add, replace
+                    let cost = previous_costs[j] + 1;
+                    let move = 1 /* Move.Remove */;
+                    const add_cost = current_costs[j - 1] + 1;
+                    if (add_cost < cost) {
+                        cost = add_cost;
+                        move = 2 /* Move.Add */;
+                    }
+                    // the general plan is to replace it, but we can be smarter, recursing
+                    // into the structure and replacing only part of it if possible
+                    // (which is handled when converting to proper Operations below)
+                    const replace_cost = previous_costs[j - 1] + 1;
+                    if (replace_cost < cost) {
+                        cost = replace_cost;
+                        move = 3 /* Move.Replace */;
+                    }
+                    current_costs[j] = cost;
+                    moves[i * width + j] = move;
+                }
+            }
+            // this row becomes the previous row for the next one, and we reuse the old
+            // previous row's buffer for the next row (every cell gets overwritten)
+            [previous_costs, current_costs] = [current_costs, previous_costs];
+        }
+        // trace back from the bottom-right corner to collect the operations
+        const array_operations = [];
+        for (let i = rows, j = columns; i > 0 || j > 0;) {
+            // the index in `input` of the element at row i
+            const index = start + i - 1;
+            switch (moves[i * width + j]) {
+                case 0 /* Move.Keep */:
+                    i--;
+                    j--;
+                    break;
+                case 1 /* Move.Remove */:
+                    array_operations.push({ op: 'remove', index });
+                    i--;
+                    break;
+                case 2 /* Move.Add */:
+                    array_operations.push({ op: 'add', index, value: output[start + j - 1] });
+                    j--;
+                    break;
+                case 3 /* Move.Replace */:
+                    array_operations.push({ op: 'replace', index, original: input[index], value: output[start + j - 1] });
+                    i--;
+                    j--;
+                    break;
+            }
+        }
+        array_operations.reverse();
+        // convert array_operations into proper Operations, keeping track of how much
+        // earlier adds and removes have shifted the indices of later elements
+        const operations = [];
+        let padding = 0;
+        for (const array_operation of array_operations) {
             if (isArrayAdd(array_operation)) {
                 const padded_index = array_operation.index + 1 + padding;
                 const index_token = padded_index < (input_length + padding) ? String(padded_index) : '-';
-                const operation = {
+                operations.push({
                     op: array_operation.op,
                     path: ptr.add(index_token).toString(),
                     value: array_operation.value,
-                };
-                // padding++ // maybe only if array_operation.index > -1 ?
-                return [operations.concat(operation), padding + 1];
+                });
+                padding++;
             }
             else if (isArrayRemove(array_operation)) {
-                const operation = {
+                operations.push({
                     op: array_operation.op,
                     path: ptr.add(String(array_operation.index + padding)).toString(),
-                };
-                // padding--
-                return [operations.concat(operation), padding - 1];
+                });
+                padding--;
             }
             else { // replace
                 const replace_ptr = ptr.add(String(array_operation.index + padding));
-                const replace_operations = diff(array_operation.original, array_operation.value, replace_ptr);
-                return [operations.concat(...replace_operations), padding];
+                // push one at a time, since spreading a huge sub-diff could exceed the maximum number of arguments
+                for (const operation of diff(array_operation.original, array_operation.value, replace_ptr)) {
+                    operations.push(operation);
+                }
             }
-        }, [[], 0]);
-        return padded_operations;
+        }
+        return operations;
     }
     function diffObjects(input, output, ptr, diff = diffAny) {
         // if a key is in input but not output -> remove it
@@ -406,6 +453,101 @@
             operations.push(...diff(input[key], output[key], ptr.add(key)));
         });
         return operations;
+    }
+    /**
+    Compare two non-plain objects (see {@link isPlainObject}) as atomic values,
+    which are either equal or must be replaced wholesale.
+
+    `Date`s are equal if they represent the same time, and `Map`s and `Set`s are
+    equal if their entries are (as determined by `equal`). Any other non-plain
+    objects (e.g., `RegExp`s or typed arrays) are only equal if they're identical,
+    which has already been ruled out by the time this is called.
+    */
+    function equalAtomic(input, output, equal) {
+        if (input instanceof Date && output instanceof Date) {
+            // Object.is treats two invalid dates (NaN) as equal
+            return Object.is(input.getTime(), output.getTime());
+        }
+        if (input instanceof Map && output instanceof Map) {
+            if (input.size !== output.size) {
+                return false;
+            }
+            for (const [key, value] of input) {
+                if (!output.has(key) || !equal(value, output.get(key))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (input instanceof Set && output instanceof Set) {
+            if (input.size !== output.size) {
+                return false;
+            }
+            // match each input element to a distinct output element, trying identity first
+            const unmatched = new Set(output);
+            for (const value of input) {
+                if (unmatched.has(value)) {
+                    unmatched.delete(value);
+                    continue;
+                }
+                let match_found = false;
+                for (const candidate of unmatched) {
+                    if (equal(value, candidate)) {
+                        unmatched.delete(candidate);
+                        match_found = true;
+                        break;
+                    }
+                }
+                if (!match_found) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+    /**
+    Determine whether `input` and `output` are equal by the same standard as
+    {@link diffAny}, i.e., whether `diffAny(input, output, ptr)` would return an
+    empty array, but without building any operations (or pointers) along the way.
+    */
+    function isEqual(input, output) {
+        if (input === output) {
+            return true;
+        }
+        if (Array.isArray(input) && Array.isArray(output)) {
+            if (input.length !== output.length) {
+                return false;
+            }
+            for (let i = 0; i < input.length; i++) {
+                if (!isEqual(input[i], output[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (isPlainObject(input) && isPlainObject(output)) {
+            // keys are own properties whose values are not undefined, as in subtract / intersection2
+            for (const key in input) {
+                if (hasOwnProperty.call(input, key) && input[key] !== undefined) {
+                    if (!(hasOwnProperty.call(output, key) && output[key] !== undefined) || !isEqual(input[key], output[key])) {
+                        return false;
+                    }
+                }
+            }
+            for (const key in output) {
+                if (hasOwnProperty.call(output, key) && output[key] !== undefined &&
+                    !(hasOwnProperty.call(input, key) && input[key] !== undefined)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (isNonPrimitive(input) && isNonPrimitive(output)) {
+            return equalAtomic(input, output, isEqual);
+        }
+        // diffAny would replace `input` with `output` wholesale
+        return false;
     }
     /**
     `diffAny()` returns an empty array if `input` and `output` are materially equal
@@ -435,18 +577,20 @@
         if (input === output) {
             return [];
         }
-        const input_type = objectType(input);
-        const output_type = objectType(output);
-        if (input_type == 'array' && output_type == 'array') {
+        if (Array.isArray(input) && Array.isArray(output)) {
             return diffArrays(input, output, ptr, diff);
         }
-        if (input_type == 'object' && output_type == 'object') {
+        if (isPlainObject(input) && isPlainObject(output)) {
             return diffObjects(input, output, ptr, diff);
+        }
+        if (isNonPrimitive(input) && isNonPrimitive(output) && equalAtomic(input, output, (a, b) => !diff(a, b, ptr).length)) {
+            return [];
         }
         // at this point we know that input and output are materially different;
         // could be array -> object, object -> array, boolean -> undefined,
-        // number -> string, or some other combination, but nothing that can be split
-        // up into multiple patches: so `output` must replace `input` wholesale.
+        // number -> string, Date -> Date, or some other combination,
+        // but nothing that can be split up into multiple patches:
+        // so `output` must replace `input` wholesale.
         return [{ op: 'replace', path: ptr.toString(), value: output }];
     }
 
@@ -457,9 +601,13 @@
             this.name = 'MissingError';
         }
     }
+    // Date's default string drops milliseconds (and toISOString throws on invalid Dates)
+    function formatTestValue(value) {
+        return value instanceof Date && !isNaN(value.getTime()) ? value.toISOString() : String(value);
+    }
     class TestError extends Error {
         constructor(actual, expected) {
-            super(`Test failed: ${actual} != ${expected}`);
+            super(`Test failed: ${formatTestValue(actual)} != ${formatTestValue(expected)}`);
             this.actual = actual;
             this.expected = expected;
             this.name = 'TestError';
@@ -536,7 +684,7 @@
             // If the array property doesn't exist but its parent does,
             // and this parent is a plain object (not an array),
             // create an (empty) array that we will add to below.
-            if (parentEndpoint.value === undefined && objectType(parentEndpoint.parent) === 'object') {
+            if (parentEndpoint.value === undefined && isPlainObject(parentEndpoint.parent)) {
                 parentEndpoint.parent[parentEndpoint.key] = [];
             }
         }
@@ -641,11 +789,18 @@
             from_pointer.tokens.every((token, index) => token === pointer.tokens[index])) {
             return new MissingError(operation.path);
         }
-        const endpoint = pointer.evaluate(object);
-        if (!isAddable(endpoint)) {
+        // the root has no parent to remove it from
+        if (from_endpoint.parent === null) {
             return new MissingError(operation.path);
         }
+        // RFC 6902 §4.4: a remove at "from" followed by an add at "path", so "path"
+        // is evaluated after the removal, which can shift array indices along it
         _remove(from_endpoint.parent, from_endpoint.key);
+        const endpoint = pointer.evaluate(object);
+        if (!isAddable(endpoint)) {
+            _add(from_endpoint.parent, from_endpoint.key, from_endpoint.value);
+            return new MissingError(operation.path);
+        }
         _add(endpoint.parent, endpoint.key, from_endpoint.value);
         return null;
     }
@@ -694,8 +849,7 @@
             return new InvalidOperationError(operation);
         }
         const endpoint = Pointer.fromJSON(operation.path).evaluate(object);
-        // TODO: this diffAny(...).length usage could/should be lazy
-        if (diffAny(endpoint.value, operation.value, new Pointer()).length) {
+        if (!isEqual(endpoint.value, operation.value)) {
             return new TestError(endpoint.value, operation.value);
         }
         return null;
@@ -763,9 +917,10 @@
     This does not alter `input` or `output` unless they have a property getter with
     side-effects (which is not a good idea anyway).
 
-    `diff` is called on each pair of comparable non-primitive nodes in the
-    `input`/`output` object trees, producing nested patches. Return `undefined`
-    to fall back to default behaviour.
+    `diff` is called on the root `(input, output)` pair and on each pair of
+    values compared recursively (under shared object keys or in arrays, primitives
+    included), producing nested patches. Return `undefined` to fall back to
+    default behaviour.
 
     Returns list of operations to perform on `input` to produce `output`.
     */
@@ -780,7 +935,7 @@
     */
     function createTest(input, path) {
         const endpoint = Pointer.fromJSON(path).evaluate(input);
-        if (endpoint !== undefined) {
+        if (endpoint.value !== undefined) {
             return { op: 'test', path, value: endpoint.value };
         }
     }
