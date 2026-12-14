@@ -1,6 +1,9 @@
 *.ts
 !*.d.ts
+*.tsbuildinfo
 .claude
+.github/
 tsconfig.json
+benchmark/
 test/
 coverage/
