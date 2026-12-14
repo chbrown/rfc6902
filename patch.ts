@@ -7,7 +7,7 @@ import {AddOperation,
         CopyOperation,
         TestOperation,
         Operation,
-        diffAny} from './diff'
+        isEqual} from './diff'
 
 export interface Options {
   /**
@@ -296,8 +296,7 @@ export function test(object: any, operation: TestOperation, options?: Options): 
     return new InvalidOperationError(operation)
   }
   const endpoint = Pointer.fromJSON(operation.path).evaluate(object)
-  // TODO: this diffAny(...).length usage could/should be lazy
-  if (diffAny(endpoint.value, operation.value, new Pointer()).length) {
+  if (!isEqual(endpoint.value, operation.value)) {
     return new TestError(endpoint.value, operation.value)
   }
   return null
