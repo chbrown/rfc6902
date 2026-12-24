@@ -471,3 +471,15 @@ test('createPatch/applyPatch roundtrip with __proto__ key', t => {
   t.is(Object.getPrototypeOf(value), Object.prototype, 'prototype should not be replaced')
   t.is(value.polluted, undefined, 'should not inherit attacker-controlled properties')
 })
+
+test('failing test operation on values that String() cannot convert', t => {
+  const input: any = JSON.parse('{"a":{"toString":1},"b":[{"toString":1}]}')
+  input.c = Object.create(null)
+  const results = applyPatch(input, [
+    {op: 'test', path: '/a', value: 1},
+    {op: 'test', path: '/b', value: 1},
+    {op: 'test', path: '/c', value: 1},
+  ])
+  t.deepEqual(results.map(result => result && result.name), ['TestError', 'TestError', 'TestError'])
+  t.is(results[0]?.message, 'Test failed: [object Object] != 1')
+})

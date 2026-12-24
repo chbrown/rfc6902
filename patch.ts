@@ -37,7 +37,16 @@ export class MissingError extends Error {
 
 // Date's default string drops milliseconds (and toISOString throws on invalid Dates)
 function formatTestValue(value: any): string {
-  return value instanceof Date && !isNaN(value.getTime()) ? value.toISOString() : String(value)
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return value.toISOString()
+  }
+  try {
+    return String(value)
+  }
+  catch {
+    // the value has its own "toString" key, or no prototype
+    return Object.prototype.toString.call(value)
+  }
 }
 
 export class TestError extends Error {
