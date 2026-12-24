@@ -2,7 +2,8 @@ import {Pointer} from './pointer'
 export {Pointer}
 
 import {apply, Options} from './patch'
-import {Operation, TestOperation, isDestructive, Diff, VoidableDiff, diffAny} from './diff'
+import {Operation, TestOperation, isDestructive, Diff, VoidableDiff, diffAny, isEqual} from './diff'
+import {clone} from './util'
 
 export {Operation, TestOperation, Options}
 export type Patch = Operation[]
@@ -66,7 +67,10 @@ Pointer `path`; if such a pointer cannot be resolved, returns undefined.
 function createTest(input: any, path: string): TestOperation | undefined {
   const endpoint = Pointer.fromJSON(path).evaluate(input)
   if (endpoint.value !== undefined) {
-    return {op: 'test', path, value: endpoint.value}
+    // copy the value, so that later changes to `input` don't change the test;
+    // but keep the original if it can't be copied faithfully (e.g., a RegExp)
+    const value = clone(endpoint.value)
+    return {op: 'test', path, value: isEqual(endpoint.value, value) ? value : endpoint.value}
   }
 }
 

@@ -159,3 +159,25 @@ test('skips tests for missing paths while preserving falsy values', t => {
   t.deepEqual(actual, expected)
   t.deepEqual(applyPatch(obj, JSON.parse(JSON.stringify(actual))), [null, null, null, null, null])
 })
+
+test('captures values as of the call, not later changes to the input', t => {
+  const obj = {author: {name: 'ann'}, tags: ['a']}
+  const tests = createTests(obj, [
+    {op: 'replace', path: '/author', value: null},
+    {op: 'remove', path: '/tags'},
+  ])
+  t.deepEqual(applyPatch(obj, tests), [null, null], 'should pass on the unchanged input')
+  obj.author.name = 'bob'
+  obj.tags.push('b')
+  t.deepEqual(applyPatch(obj, tests).map(result => result && result.name), ['TestError', 'TestError'])
+})
+
+test('still passes on unchanged values that cannot be copied faithfully', t => {
+  const obj = {regexp: /a/, bytes: new Uint8Array([1]), proto: JSON.parse('{"__proto__": 1}')}
+  const tests = createTests(obj, [
+    {op: 'remove', path: '/regexp'},
+    {op: 'remove', path: '/bytes'},
+    {op: 'remove', path: '/proto'},
+  ])
+  t.deepEqual(applyPatch(obj, tests), [null, null, null])
+})
