@@ -471,3 +471,14 @@ test('createPatch/applyPatch roundtrip with __proto__ key', t => {
   t.is(Object.getPrototypeOf(value), Object.prototype, 'prototype should not be replaced')
   t.is(value.polluted, undefined, 'should not inherit attacker-controlled properties')
 })
+
+test('test operation without a value fails', t => {
+  const input = {balance: 100}
+  const results = applyPatch(input, [
+    {op: 'test', path: '/owner'} as any,
+    {op: 'test', path: '/balance'} as any,
+    {op: 'test', path: '/owner', value: undefined},
+  ])
+  t.deepEqual(results.map(result => result && result.name),
+    ['TestError', 'TestError', 'TestError'])
+})
