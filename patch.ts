@@ -296,7 +296,9 @@ export function test(object: any, operation: TestOperation, options?: Options): 
     return new InvalidOperationError(operation)
   }
   const endpoint = Pointer.fromJSON(operation.path).evaluate(object)
-  if (!isEqual(endpoint.value, operation.value)) {
+  // RFC 6902 §4.6: "test" MUST contain a "value" member. An operation without
+  // one fails, so that it cannot match a missing location.
+  if (operation.value === undefined || !isEqual(endpoint.value, operation.value)) {
     return new TestError(endpoint.value, operation.value)
   }
   return null
