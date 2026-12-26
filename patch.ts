@@ -64,6 +64,23 @@ function isAddable(endpoint: PointerEvaluation): boolean {
   return true
 }
 
+/**
+Whether `endpoint` refers to an existing location in the document.
+For an Array, any index in `[0, length)` exists even when its value is `undefined`
+(including sparse holes). For an Object, `undefined` values are treated as absent,
+matching JSON semantics. For the root pointer (`parent === null`), the document
+exists unless `undefined`.
+*/
+function exists(endpoint: PointerEvaluation): boolean {
+  if (endpoint.parent === undefined) {
+    return false
+  }
+  if (Array.isArray(endpoint.parent)) {
+    return endpoint.key !== '-' && Number(endpoint.key) < endpoint.parent.length
+  }
+  return endpoint.value !== undefined
+}
+
 function _add(object: any, key: string, value: any): void {
   if (Array.isArray(object)) {
     // `key` must be an index
@@ -154,10 +171,7 @@ export function remove(object: any, operation: RemoveOperation, options?: Option
   // endpoint has parent, key, and value properties
   const endpoint = Pointer.fromJSON(operation.path).evaluate(object)
   // the root pointer "" has no parent to remove from (mirrors `replace`)
-  if (endpoint.parent === null) {
-    return new MissingError(operation.path)
-  }
-  if (endpoint.value === undefined) {
+  if (endpoint.parent === null || !exists(endpoint)) {
     return new MissingError(operation.path)
   }
   _remove(endpoint.parent, endpoint.key)
@@ -188,16 +202,7 @@ export function replace(object: any, operation: ReplaceOperation, options?: Opti
   }
 
   const endpoint = Pointer.fromJSON(operation.path).evaluate(object)
-  if (endpoint.parent === null) {
-    return new MissingError(operation.path)
-  }
-  // this existence check treats arrays as a special case
-  if (Array.isArray(endpoint.parent)) {
-    if (endpoint.key === '-' || Number(endpoint.key) >= endpoint.parent.length) {
-      return new MissingError(operation.path)
-    }
-  }
-  else if (endpoint.value === undefined) {
+  if (endpoint.parent === null || !exists(endpoint)) {
     return new MissingError(operation.path)
   }
   endpoint.parent[endpoint.key] = clone(operation.value)
@@ -224,7 +229,7 @@ export function move(object: any, operation: MoveOperation, options?: Options): 
   }
   const from_pointer = Pointer.fromJSON(operation.from)
   const from_endpoint = from_pointer.evaluate(object)
-  if (from_endpoint.value === undefined) {
+  if (!exists(from_endpoint)) {
     return new MissingError(operation.from)
   }
   const pointer = Pointer.fromJSON(operation.path)
@@ -271,7 +276,7 @@ export function copy(object: any, operation: CopyOperation, options?: Options): 
     return new InvalidOperationError(operation)
   }
   const from_endpoint = Pointer.fromJSON(operation.from).evaluate(object)
-  if (from_endpoint.value === undefined) {
+  if (!exists(from_endpoint)) {
     return new MissingError(operation.from)
   }
   const endpoint = Pointer.fromJSON(operation.path).evaluate(object)
