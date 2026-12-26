@@ -1,6 +1,6 @@
 import test from 'ava'
 
-import {applyPatch} from '../index'
+import {applyPatch, createPatch} from '../index'
 
 import {resultName} from './_index'
 
@@ -474,4 +474,59 @@ test('move succeeds at the terminal dash', t => {
   ])
   t.deepEqual(results, [null])
   t.deepEqual(object, {bar: [1, 2, 'S']})
+})
+
+test('remove succeeds on in-bounds undefined and sparse array elements', t => {
+  const doc = [undefined, 'B']
+  const patch = createPatch(doc, ['B'])
+  t.deepEqual(patch, [{op: 'remove', path: '/0'}])
+  const results = applyPatch(doc, patch)
+  t.deepEqual(results, [null])
+  t.deepEqual(doc, ['B'])
+
+  const sparse = ['A', 'B', 'C']
+  delete sparse[1]
+  const sparsePatch = createPatch(sparse, ['A', 'C'])
+  t.deepEqual(sparsePatch, [{op: 'remove', path: '/1'}])
+  t.deepEqual(applyPatch(sparse, sparsePatch), [null])
+  t.deepEqual(sparse, ['A', 'C'])
+})
+
+test('move succeeds from an in-bounds undefined array element and rolls back on failure', t => {
+  const doc = [undefined, 'B']
+  t.deepEqual(applyPatch(doc, [{op: 'move', from: '/0', path: '/1'}]), [null])
+  t.deepEqual(doc, ['B', undefined])
+
+  const failed = [undefined, 'B']
+  t.deepEqual(
+    applyPatch(failed, [{op: 'move', from: '/0', path: '/5'}]).map(resultName),
+    ['MissingError'],
+  )
+  t.deepEqual(failed, [undefined, 'B'])
+})
+
+test('copy succeeds from an in-bounds undefined array element', t => {
+  const doc = [undefined, 'B']
+  t.deepEqual(applyPatch(doc, [{op: 'copy', from: '/0', path: '/-'}]), [null])
+  t.deepEqual(doc, [undefined, 'B', undefined])
+})
+
+test('remove, move, and copy still fail on out-of-bounds or terminal dash array paths and undefined object properties', t => {
+  const arr = [undefined, 'B']
+  t.deepEqual(applyPatch(arr, [{op: 'remove', path: '/2'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(arr, [{op: 'remove', path: '/-'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(arr, [{op: 'move', from: '/2', path: '/0'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(arr, [{op: 'move', from: '/-', path: '/0'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(arr, [{op: 'copy', from: '/2', path: '/-'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(arr, [{op: 'copy', from: '/-', path: '/-'}]).map(resultName), ['MissingError'])
+  t.deepEqual(arr, [undefined, 'B'])
+
+  const obj = {a: undefined}
+  t.deepEqual(applyPatch(obj, [{op: 'remove', path: '/a'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(obj, [{op: 'move', from: '/a', path: '/b'}]).map(resultName), ['MissingError'])
+  t.deepEqual(applyPatch(obj, [{op: 'copy', from: '/a', path: '/b'}]).map(resultName), ['MissingError'])
+
+  const rootCopy: any = {a: 1}
+  t.deepEqual(applyPatch(rootCopy, [{op: 'copy', from: '', path: '/self'}]), [null])
+  t.deepEqual(rootCopy, {a: 1, self: {a: 1}})
 })
